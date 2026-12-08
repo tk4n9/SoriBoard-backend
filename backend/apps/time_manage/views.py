@@ -9,6 +9,7 @@ from .models import *
 from .serializers import *
 from django.db import transaction
 from django.db.models import Count, Q, prefetch_related_objects
+from django.db.models.functions import Trim
 from django.http import Http404
 from .stats import build_timemusic_filter
 
@@ -601,6 +602,9 @@ class PlaysView(generics.ListAPIView):
     orchestra_id, era, requested) narrows the plays as in stats/,
     so a stats card (a 시대 slice too, ?era=<its id>) links to the plays it
     counted; ?requested=true|false keeps only or no 신청곡 (absent: both).
+    ?cd_id= keeps the plays of one 음반: its 음반 번호 equals the value, ignoring
+    case and the spaces around either side (exact, so DG-447 is not DG-4471;
+    blank is no filter, over 20 characters a 400).
     ?order=oldest lists them oldest first, the exact reverse (date, 타임,
     order, id); newest, blank or absent is newest first."""
 
@@ -621,6 +625,11 @@ class PlaysView(generics.ListAPIView):
             terms = search_words(q) if query.validated_data["words"] else [q]
             for term in terms:
                 plays = plays.filter(play_search(term, loose))
+
+        cd_id = query.validated_data.get("cd_id", "").strip()
+        if cd_id:
+            # Typed 음반 번호 may carry spaces; iexact also escapes % and _.
+            plays = plays.alias(cd=Trim("cd_id")).filter(cd__iexact=cd_id)
 
         if query.validated_data.get("order") == "oldest":
             ordering = ("time__date", "time__time", "order", "id")

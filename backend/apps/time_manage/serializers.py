@@ -401,9 +401,12 @@ def search_words(q):
 
 class PlaysQuerySerializer(StatsFilterSerializer):
     """Query of GET plays/: the stats filter (requested included), q, loose,
-    words and order. A blank value (?start=, ?order=) is no filter (newest)."""
+    words, cd_id and order. A blank value (?start=, ?cd_id=, ?order=) is no
+    filter (newest)."""
 
     q = serializers.CharField(required=False, allow_blank=True)
+    # TimeMusic.cd_id holds at most 20 characters: a longer one matches nothing.
+    cd_id = serializers.CharField(required=False, allow_blank=True, max_length=20)
     loose = serializers.BooleanField(required=False, default=False)
     words = serializers.BooleanField(required=False, default=False)
     order = serializers.ChoiceField(
