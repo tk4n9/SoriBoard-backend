@@ -598,7 +598,7 @@ class PlaysView(generics.ListAPIView):
     fields (with loose, each word loosely), so "바흐 마태" finds the piece. The stats
     filter (build_timemusic_filter: start, end, semester_id, user_id with
     include_mentees, composer_id, music_id, player_id, conductor_id,
-    orchestra_id, era) narrows the plays as in stats/,
+    orchestra_id, era, requested) narrows the plays as in stats/,
     so a stats card (a 시대 slice too, ?era=<its id>) links to the plays it
     counted; ?requested=true|false keeps only or no 신청곡 (absent: both)."""
 
@@ -611,10 +611,6 @@ class PlaysView(generics.ListAPIView):
         stats_filter, _ = build_timemusic_filter(self.request.query_params)
         # include_mentees joins 지기 and 견습 지기: one play, several rows.
         plays = TimeMusic.objects.filter(stats_filter).distinct()
-
-        requested = query.validated_data.get("requested")
-        if requested is not None:
-            plays = plays.filter(is_requested=requested)
 
         q = query.validated_data.get("q", "").strip()
         if q:

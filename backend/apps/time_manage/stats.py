@@ -15,6 +15,8 @@ play history = TimeMusic ⨝ TimeInfo. 모든 엔드포인트는 공통 필터(`
 composer_id/music_id/player_id/conductor_id/orchestra_id 를 주면 그 대상의 선곡만
 센다(차트 items 의 id 로 drill-down). era(중세|바로크|고전|낭만|근현대|미상, stats/eras
 items 의 id)를 주면 era_for 가 그 시대로 분류하는 작곡가의 선곡만 센다.
+requested=true|false 를 주면 신청곡만(true) 또는 신청곡이 아닌 선곡만(false) 센다
+(filters.requested 에 불리언으로 돌려준다. 비우거나 주지 않으면 필터 없음).
 
 순위 엔드포인트(stats/composers|works|conductors|orchestras|soloists)는 ?limit=
 만큼 준다(1..100 으로 자름, 기본 15, 숫자가 아니면 15). 정확히 ?limit=all 이면 모든
@@ -338,6 +340,8 @@ class StatsFilterSerializer(serializers.Serializer):
     conductor_id = serializers.IntegerField(required=False, **_ID_RANGE)
     orchestra_id = serializers.IntegerField(required=False, **_ID_RANGE)
     era = serializers.ChoiceField(choices=ERA_ORDER, required=False)
+    # Without default=None a missing ?requested= would read as False.
+    requested = serializers.BooleanField(allow_null=True, default=None)
 
 
 # 대상 id 파라미터 → TimeMusic 필드. player_id 는 M2M 이라 따로 처리한다.
@@ -353,7 +357,8 @@ def build_timemusic_filter(params):
     """쿼리 파라미터를 TimeMusic 필터(Q 객체)로 변환.
 
     지원 파라미터: start, end (YYYY-MM-DD), semester_id, user_id, include_mentees,
-    composer_id, music_id, player_id, conductor_id, orchestra_id, era (모두 AND).
+    composer_id, music_id, player_id, conductor_id, orchestra_id, era,
+    requested (true: 신청곡만, false: 신청곡 아닌 것만) (모두 AND).
     적용된 필터 정보를 함께 돌려준다(응답 봉투의 filters 필드).
     날짜/id 형식이 틀리면 ValidationError(400)를 던진다.
     """
@@ -414,6 +419,11 @@ def build_timemusic_filter(params):
     if era:
         q &= era_q(era)
         applied["era"] = era
+
+    requested = filters.validated_data.get("requested")
+    if requested is not None:
+        q &= Q(is_requested=requested)
+        applied["requested"] = requested
 
     return q, applied
 
