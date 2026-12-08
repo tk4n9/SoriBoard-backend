@@ -559,12 +559,43 @@ class PlaysPagination(LimitOffsetPagination):
     max_limit = 100
 
 
+def play_search(term, loose):
+    """The Q that keeps a play whose composer, title, 세부 제목, a player's name or
+    instrument, conductor or orchestra contains term; with loose, the five names
+    also match as loose_match_ids finds them (one read per name table)."""
+    # A subquery, not a join: a play whose two players match is one row.
+    player_matches = Q(player__name__icontains=term) | Q(
+        player__instrument__icontains=term
+    )
+    matches = (
+        Q(music__composer__name__icontains=term)
+        | Q(music__title__icontains=term)
+        | Q(music_detail__semi_title__icontains=term)
+        | Q(conductor__name__icontains=term)
+        | Q(orchestra__name__icontains=term)
+    )
+    if loose:
+        # One read per name table; the ids join the same filter.
+        player_matches |= Q(player_id__in=loose_match_ids(Player, "name", term))
+        matches |= (
+            Q(music__composer_id__in=loose_match_ids(Composer, "name", term))
+            | Q(music_id__in=loose_match_ids(Music, "title", term))
+            | Q(conductor_id__in=loose_match_ids(Conductor, "name", term))
+            | Q(orchestra_id__in=loose_match_ids(Orchestra, "name", term))
+        )
+    players = TimeMusic.players.through.objects.filter(player_matches)
+    return matches | Q(id__in=players.values("timemusic_id"))
+
+
 class PlaysView(generics.ListAPIView):
     """Plays across all 타임, newest first, in pages of {count, next, previous,
     results}. ?q= matches composer, title, 세부 제목, a player's name or
     instrument, conductor or orchestra; with ?loose=true the five names (not
     instrument or 세부 제목) also match when they differ only by case, spaces,
-    dots, dashes or NFKC form, as catalog/duplicates/ groups them. The stats
+    dots, dashes or NFKC form, as catalog/duplicates/ groups them. With
+    ?words=true q is split on whitespace (up to 10 distinct words, else a 400)
+    and a play is kept when every word matches, each in any one of those
+    fields (with loose, each word loosely), so "바흐 마태" finds the piece. The stats
     filter (build_timemusic_filter: start, end, semester_id, user_id with
     include_mentees, composer_id, music_id, player_id, conductor_id,
     orchestra_id, era) narrows the plays as in stats/,
@@ -587,28 +618,11 @@ class PlaysView(generics.ListAPIView):
 
         q = query.validated_data.get("q", "").strip()
         if q:
-            # A subquery, not a join: a play whose two players match is one row.
-            player_matches = Q(player__name__icontains=q) | Q(
-                player__instrument__icontains=q
-            )
-            matches = (
-                Q(music__composer__name__icontains=q)
-                | Q(music__title__icontains=q)
-                | Q(music_detail__semi_title__icontains=q)
-                | Q(conductor__name__icontains=q)
-                | Q(orchestra__name__icontains=q)
-            )
-            if query.validated_data["loose"]:
-                # One read per name table; the ids join the same filter.
-                player_matches |= Q(player_id__in=loose_match_ids(Player, "name", q))
-                matches |= (
-                    Q(music__composer_id__in=loose_match_ids(Composer, "name", q))
-                    | Q(music_id__in=loose_match_ids(Music, "title", q))
-                    | Q(conductor_id__in=loose_match_ids(Conductor, "name", q))
-                    | Q(orchestra_id__in=loose_match_ids(Orchestra, "name", q))
-                )
-            players = TimeMusic.players.through.objects.filter(player_matches)
-            plays = plays.filter(matches | Q(id__in=players.values("timemusic_id")))
+            loose = query.validated_data["loose"]
+            # With words, every word has to match, each in any one field.
+            terms = search_words(q) if query.validated_data["words"] else [q]
+            for term in terms:
+                plays = plays.filter(play_search(term, loose))
 
         return (
             plays.select_related(

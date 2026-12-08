@@ -389,14 +389,33 @@ class PlaySerializer(TimeMusicListSerializer):
         return [user.name for user in obj.time.mentees.all()]
 
 
+# Each word adds one OR-group to the WHERE clause; SQLite refuses an expression
+# tree deeper than 1000 (a 500), so the words are capped well below that.
+MAX_SEARCH_WORDS = 10
+
+
+def search_words(q):
+    """The words of q, split on whitespace, each once, in their first order."""
+    return list(dict.fromkeys(q.split()))
+
+
 class PlaysQuerySerializer(StatsFilterSerializer):
-    """Query of GET plays/: the stats filter, q, loose and requested. A blank
-    value (?start=) is no filter."""
+    """Query of GET plays/: the stats filter, q, loose, words and requested. A
+    blank value (?start=) is no filter."""
 
     q = serializers.CharField(required=False, allow_blank=True)
     loose = serializers.BooleanField(required=False, default=False)
+    words = serializers.BooleanField(required=False, default=False)
     # Without default=None a missing ?requested= would read as False.
     requested = serializers.BooleanField(allow_null=True, default=None)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs["words"] and len(search_words(attrs.get("q", ""))) > MAX_SEARCH_WORDS:
+            raise serializers.ValidationError(
+                {"q": f"검색어는 {MAX_SEARCH_WORDS}개 단어까지"}
+            )
+        return attrs
 
 
 class TimeInfoDetailSerializer(serializers.ModelSerializer):
