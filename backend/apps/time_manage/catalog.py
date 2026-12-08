@@ -4,7 +4,9 @@ GET catalog/duplicates/?kind=composer|player|conductor|orchestra|music (default
 composer) groups the rows whose normalized names match, so "J. S. Bach" and
 "J.S. Bach" show up as one group. Works are grouped by composer row plus
 catalog number (extract_catalog_ids), so "Op. 67" and "op.67" of one composer
-match. Read-only: nothing is merged.
+match, or, without one, by normalized title, so "교향곡 제5번" and "교향곡 제 5번"
+of one composer match (but not "교향곡 5번"). A title with a catalog number is
+never grouped by its title. Read-only: nothing is merged.
 
     {
         "kind": "composer",
@@ -82,9 +84,15 @@ def duplicate_groups(kind):
     for values in _rows(kind):
         row = _row(kind, values)
         if kind == "music":
-            # A title with two catalog numbers can be in two groups.
-            for key in extract_catalog_ids(row["name"]):
-                groups[(row["composer_id"], key)].append(row)
+            # A title with two catalog numbers can be in two groups; one
+            # without any is grouped by its normalized title. The middle part
+            # keeps a title key apart from an equal catalog key.
+            catalog_ids = extract_catalog_ids(row["name"])
+            for key in catalog_ids:
+                groups[(row["composer_id"], "catalog", key)].append(row)
+            if not catalog_ids:
+                key = normalize_name(row["name"])
+                groups[(row["composer_id"], "title", key)].append(row)
         else:
             groups[normalize_name(row["name"])].append(row)
 
@@ -93,7 +101,7 @@ def duplicate_groups(kind):
         if len(rows) < 2:
             continue
         rows.sort(key=lambda row: (-row["count"], row["name"], row["id"]))
-        key = group_key[1] if kind == "music" else group_key
+        key = group_key[-1] if kind == "music" else group_key
         result.append(
             {"key": key, "count": sum(row["count"] for row in rows), "rows": rows}
         )

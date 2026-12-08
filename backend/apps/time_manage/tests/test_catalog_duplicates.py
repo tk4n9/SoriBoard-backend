@@ -224,8 +224,8 @@ class DuplicatesTests(DuplicatesRequests, APITestCase):
         fifth = Music.objects.create(composer=beethoven, title="교향곡 제5번 Op. 67")
         fifth_short = Music.objects.create(composer=beethoven, title="Symphony 5 op.67")
         Music.objects.create(composer=beethoven, title="교향곡 제7번 Op. 92")
-        Music.objects.create(composer=beethoven, title="교향곡 제9번")
-        Music.objects.create(composer=beethoven, title="교향곡 제9번")
+        ninth = Music.objects.create(composer=beethoven, title="교향곡 제9번")
+        ninth_again = Music.objects.create(composer=beethoven, title="교향곡 제9번")
         # Another composer row: grouped with its own works only.
         Music.objects.create(composer=other_beethoven, title="Symphony No. 5, Op. 67")
         k550 = Music.objects.create(composer=mozart, title="교향곡 40번 K. 550")
@@ -261,9 +261,127 @@ class DuplicatesTests(DuplicatesRequests, APITestCase):
                         "count": 1,
                         "rows": [work(kv550, 1), work(k550, 0)],
                     },
+                    # No catalog number: grouped by normalized title.
+                    {
+                        "key": "교향곡제9번",
+                        "count": 0,
+                        "rows": [work(ninth, 0), work(ninth_again, 0)],
+                    },
                 ],
             },
         )
+
+    def work(self, music, count):
+        return {
+            "id": music.id,
+            "name": music.title,
+            "count": count,
+            "composer_id": music.composer_id,
+            "composer_name": music.composer.name,
+        }
+
+    def test_groups_a_composer_s_works_without_catalog_number_by_title(self):
+        composer = Composer.objects.create(name="베토벤")
+        made = {
+            title: Music.objects.create(composer=composer, title=title)
+            for title in (
+                "교향곡 제5번",
+                "교향곡 제 5번",
+                "교향곡 제5 번",
+                "Symphony No.5",
+                "symphony no. 5",
+                "교향곡 제5번 Op. 67",
+                "교향곡 제5번, op.67",
+                "바이올린 협주곡 D장조",
+                "바이올린 협주곡 D 장조",
+                "BWV 1007",
+            )
+        }
+        self.play(made["교향곡 제 5번"], times=3)
+        self.play(made["교향곡 제5번"], times=1)
+        self.play(made["Symphony No.5"], times=2)
+        self.play(made["교향곡 제5번 Op. 67"], times=2)
+        self.play(made["바이올린 협주곡 D 장조"], times=1)
+
+        with self.assertNumQueries(1):
+            body = self.get(kind="music")
+        self.assertEqual(
+            body,
+            {
+                "kind": "music",
+                "groups": [
+                    {
+                        "key": "교향곡제5번",
+                        "count": 4,
+                        "rows": [
+                            self.work(made["교향곡 제 5번"], 3),
+                            self.work(made["교향곡 제5번"], 1),
+                            self.work(made["교향곡 제5 번"], 0),
+                        ],
+                    },
+                    {
+                        "key": "op67",
+                        "count": 2,
+                        "rows": [
+                            self.work(made["교향곡 제5번 Op. 67"], 2),
+                            self.work(made["교향곡 제5번, op.67"], 0),
+                        ],
+                    },
+                    {
+                        "key": "symphonyno5",
+                        "count": 2,
+                        "rows": [
+                            self.work(made["Symphony No.5"], 2),
+                            self.work(made["symphony no. 5"], 0),
+                        ],
+                    },
+                    {
+                        "key": "바이올린협주곡d장조",
+                        "count": 1,
+                        "rows": [
+                            self.work(made["바이올린 협주곡 D 장조"], 1),
+                            self.work(made["바이올린 협주곡 D장조"], 0),
+                        ],
+                    },
+                ],
+            },
+        )
+
+    def test_a_title_without_catalog_number_never_joins_one_with_it(self):
+        composer = Composer.objects.create(name="베토벤")
+        for title in (
+            "교향곡 제5번",
+            "교향곡 제5번 Op. 67",
+            "교향곡 제7번 Op. 92",
+            "Op 92",
+            # No catalog number, but normalized to the catalog key "op92".
+            "O.p. 92",
+            "O p 92",
+        ):
+            Music.objects.create(composer=composer, title=title)
+        self.assertEqual(
+            [
+                (group["key"], [row["name"] for row in group["rows"]])
+                for group in self.get(kind="music")["groups"]
+            ],
+            [
+                ("op92", ["Op 92", "교향곡 제7번 Op. 92"]),
+                ("op92", ["O p 92", "O.p. 92"]),
+            ],
+        )
+
+    def test_groups_titles_of_one_composer_row_only(self):
+        for name in ("베토벤", "Beethoven"):
+            Music.objects.create(
+                composer=Composer.objects.create(name=name), title="교향곡 제5번"
+            )
+        self.assertEqual(self.get(kind="music")["groups"], [])
+
+    def test_a_single_title_without_catalog_number_is_not_a_group(self):
+        composer = Composer.objects.create(name="베토벤")
+        self.play(Music.objects.create(composer=composer, title="교향곡 제5번"))
+        Music.objects.create(composer=composer, title="교향곡 5번")
+        self.assertEqual(self.get(kind="music")["groups"], [])
 
     def test_only_kind_changes_the_report(self):
         self.composer("Bach")
