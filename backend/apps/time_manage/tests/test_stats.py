@@ -1537,7 +1537,7 @@ class StatsTests(StatsRequests, APITestCase):
                 self.assertEqual(result["items"], [])
 
     def test_firsts_kind_must_be_composer_or_work(self):
-        for kind in ("composers", "Work", "player", "1"):
+        for kind in ("composers", "Work", "1"):
             with self.subTest(kind=kind):
                 error = self.get_error("firsts", kind=kind)
                 self.assertEqual(list(error), ["kind"])

@@ -16,9 +16,10 @@ composer_id/music_id/player_id/conductor_id/orchestra_id 를 주면 그 대상�
 센다(차트 items 의 id 로 drill-down). era(중세|바로크|고전|낭만|근현대|미상, stats/eras
 items 의 id)를 주면 era_for 가 그 시대로 분류하는 작곡가의 선곡만 센다.
 
-stats/firsts/?kind=composer|work 는 클럽 전체에서 처음 튼 날(필터와 무관)이 필터
-기간에 드는 작곡가·곡을 처음 튼 날, 이름 순으로 준다(학기 결산). items 는
-{id, name, count, first_played}, count 는 필터에 드는 선곡 수.
+stats/firsts/?kind=composer|work|player|conductor|orchestra 는 클럽 전체에서 처음
+튼 날(필터와 무관)이 필터 기간에 드는 작곡가·곡·연주자·지휘자·오케스트라를 처음 튼
+날, 이름 순으로 준다(학기 결산). items 는 {id, name, count, first_played}, count 는
+필터에 드는 선곡 수.
 """
 
 import datetime
@@ -950,18 +951,23 @@ class FirstsQuerySerializer(StatsFilterSerializer):
     """stats/firsts 파라미터. kind 가 비면 composer."""
 
     kind = serializers.ChoiceField(
-        choices=["composer", "work"], required=False, allow_blank=True
+        choices=["composer", "work", "player", "conductor", "orchestra"],
+        required=False,
+        allow_blank=True,
     )
 
 
 class FirstPlaysStatsView(APIView):
-    """기간 안에 처음 선곡된 작곡가·곡(학기 결산). ?kind=composer|work (기본 composer).
+    """기간 안에 처음 선곡된 작곡가·곡·연주자·지휘자·오케스트라(학기 결산).
+    ?kind=composer|work|player|conductor|orchestra (기본 composer).
 
     처음 튼 날(first_played)은 필터와 상관없이 클럽 전체 선곡 중 첫 날짜다.
     그 날짜가 필터 기간(start/end, 또는 학기)에 들고 필터에 드는 선곡이 있는
     대상만, 처음 튼 날·이름·id 순으로 모두 준다. count 는 필터에 드는 선곡 수.
     기간을 주지 않으면 필터에 드는 모든 대상이 해당한다.
     처음 튼 날은 모든 대상을 쿼리 하나로 한꺼번에 읽는다.
+    이름은 각 순위(stats/composers, works, soloists, conductors, orchestras)의
+    라벨과 같다. 연주자는 M2M 이라 한 곡의 연주자마다 따로 처음 튼 날을 본다.
     """
 
     def get(self, request):
@@ -971,12 +977,24 @@ class FirstPlaysStatsView(APIView):
         qs, applied = base_queryset(request)
         total = qs.count()
 
+        plays, date_field = TimeMusic.objects, "time__date"
         if kind == "composer":
             id_field, own_field = "music__composer__id", "music__composer_id"
             fields = [id_field, "music__composer__name"]
-        else:
+        elif kind == "work":
             id_field, own_field = "music__id", "music_id"
             fields = [id_field, "music__title", "music__composer__name"]
+        elif kind == "player":
+            id_field, own_field = "players__id", "player_id"
+            fields = [id_field, "players__name", "players__instrument"]
+            # M2M: 연결 테이블을 연주자별로 묶어 곡마다 모든 연주자의 날짜를 본다.
+            plays, date_field = (
+                TimeMusic.players.through.objects,
+                "timemusic__time__date",
+            )
+        else:
+            id_field, own_field = f"{kind}__id", f"{kind}_id"
+            fields = [id_field, f"{kind}__name"]
         rows = list(
             qs.exclude(**{f"{id_field}__isnull": True})
             .values(*fields)
@@ -987,9 +1005,9 @@ class FirstPlaysStatsView(APIView):
         firsts = {}
         if rows:
             dates = (
-                TimeMusic.objects.exclude(**{f"{own_field}__isnull": True})
+                plays.exclude(**{f"{own_field}__isnull": True})
                 .values(own_field)
-                .annotate(first_played=Min("time__date"))
+                .annotate(first_played=Min(date_field))
                 .order_by()
             )
             # 끝 날짜는 따로 볼 필요가 없다: 첫 선곡일은 필터에 드는 선곡일보다 늦지 않다.
@@ -1003,12 +1021,16 @@ class FirstPlaysStatsView(APIView):
         for row in rows:
             if row[id_field] not in firsts:
                 continue
-            if kind == "composer":
-                name = row["music__composer__name"]
-            else:
+            if kind == "work":
                 composer = row["music__composer__name"] or ""
                 title = row["music__title"]
                 name = f"{composer} - {title}" if composer else title
+            elif kind == "player":
+                name = row["players__name"]
+                instrument = row["players__instrument"]
+                name = f"{name} ({instrument})" if instrument else name
+            else:
+                name = row[fields[1]]
             items.append(
                 {
                     "id": row[id_field],
