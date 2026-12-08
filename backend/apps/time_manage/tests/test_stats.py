@@ -59,6 +59,7 @@ class StatsRequests:
             "works",
             "conductors",
             "orchestras",
+            "players",
         ):
             self.assertEqual(summary[key], 0)
         self.assertIsNone(summary["date_start"])
@@ -242,10 +243,61 @@ class StatsTests(StatsRequests, APITestCase):
                 "works": 5,
                 "conductors": 2,
                 "orchestras": 2,
+                "players": 5,
                 "date_start": "2024-02-29",
                 "date_end": "2024-03-12",
             },
         )
+
+    def test_summary_counts_the_players_the_soloists_ranking_has(self):
+        pianist = Player.objects.get(name="피아니스트")
+        cases = [
+            ({}, 5),
+            ({"start": "2024-03-05"}, 4),
+            ({"semester_id": self.fall_2023.id}, 1),
+            ({"user_id": self.member.id}, 2),
+            ({"user_id": self.mentee.id}, 4),
+            ({"user_id": self.mentee.id, "include_mentees": "true"}, 5),
+            ({"composer_id": self.mozart.id}, 0),
+            ({"conductor_id": self.karajan.id}, 1),
+            # The cellist and everyone who played with them.
+            ({"player_id": self.cellist.id}, 4),
+            ({"player_id": pianist.id, "user_id": self.mentee.id}, 0),
+            (
+                {
+                    "player_id": pianist.id,
+                    "user_id": self.mentee.id,
+                    "include_mentees": "true",
+                },
+                1,
+            ),
+        ]
+        for params, players in cases:
+            with self.subTest(params=params):
+                soloists = self.get("soloists", limit="all", **params)
+                self.assertEqual(len(soloists["items"]), players)
+                self.assertEqual(self.get("summary", **params)["players"], players)
+
+    def test_summary_counts_each_player_once_and_plays_without_players_not_at_all(
+        self,
+    ):
+        violist = Player.objects.get(name="비올리스트")
+        horn = Player.objects.create(name="호르니스트", instrument="호른")
+        TimeMusic.objects.all().delete()
+        date = datetime.date(2025, 5, 1)
+        self.add_play(date, music=self.symphony)
+        self.assertEqual(self.get("summary")["players"], 0)
+
+        # Two players on one play count twice; the cellist again counts once.
+        self.add_play(date, time=2, music=self.symphony, players=[violist, horn])
+        self.add_play(date, time=3, music=self.symphony, players=[self.cellist])
+        self.add_play(date, time=4, music=self.symphony, players=[self.cellist])
+        summary = self.get("summary")
+        self.assertEqual(summary["players"], 3)
+        # The players join adds rows but changes no other count.
+        self.assertEqual(summary["total_plays"], 4)
+        self.assertEqual(summary["sessions"], 4)
+        self.assertEqual(summary["works"], 1)
 
     def test_summary_counts_sessions_and_requests_in_the_filter(self):
         # 신청곡: the 3/4 concerto and the 3/12 chant.
@@ -1175,6 +1227,7 @@ class StatsTests(StatsRequests, APITestCase):
                 "works": 1,
                 "conductors": 2,
                 "orchestras": 2,
+                "players": 0,
                 "date_start": "2024-03-04",
                 "date_end": "2024-03-06",
             },

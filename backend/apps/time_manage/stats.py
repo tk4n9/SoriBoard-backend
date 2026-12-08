@@ -493,7 +493,10 @@ class StatsSummaryView(APIView):
     """헤더 KPI 카드용 요약 수치.
 
     sessions 는 필터에 드는 곡이 있는 타임 수(곡 없는 타임은 세지 않는다),
-    requested 는 필터에 드는 신청곡 수.
+    requested 는 필터에 드는 신청곡 수. players 는 그 곡들의 서로 다른 연주자
+    수로, stats/soloists?limit=all 의 항목 수와 같다(?player_id= 면 함께 연주한
+    연주자까지 센다). players 조인은 한 곡을 여러 행으로 만들므로 곡 수를 세는
+    첫 집계가 아니라 날짜 집계에 둔다(Min·Max 는 행이 늘어도 같다).
     """
 
     def get(self, request):
@@ -507,7 +510,11 @@ class StatsSummaryView(APIView):
             conductors=Count("conductor", distinct=True),
             orchestras=Count("orchestra", distinct=True),
         )
-        dates = qs.aggregate(first=Min("time__date"), last=Max("time__date"))
+        dates = qs.aggregate(
+            first=Min("time__date"),
+            last=Max("time__date"),
+            players=Count("players", distinct=True),
+        )
         return Response(
             {
                 "filters": applied,
@@ -518,6 +525,7 @@ class StatsSummaryView(APIView):
                 "works": agg["works"],
                 "conductors": agg["conductors"],
                 "orchestras": agg["orchestras"],
+                "players": dates["players"],
                 "date_start": str(dates["first"]) if dates["first"] else None,
                 "date_end": str(dates["last"]) if dates["last"] else None,
             }
