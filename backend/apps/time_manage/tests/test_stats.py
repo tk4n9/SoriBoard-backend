@@ -1457,6 +1457,37 @@ class StatsTests(StatsRequests, APITestCase):
         )
         self.assertEqual(self.get("firsts", start="2024-03-13")["items"], [])
 
+    def test_firsts_date_a_first_play_from_all_plays_not_the_filtered_ones(self):
+        # Another member played Haydn the day before the range; the member
+        # played him again in it. Schubert was first played on the range's
+        # first day, by the member.
+        other = User.objects.create(name="다른 지기", major="수학과", year_id="22")
+        haydn = Music.objects.create(
+            composer=Composer.objects.create(name="하이든"), title="교향곡 제94번"
+        )
+        schubert = Music.objects.create(
+            composer=Composer.objects.create(name="슈베르트"), title="송어"
+        )
+        self.add_play(datetime.date(2025, 3, 3), users=[other], music=haydn)
+        self.add_play(datetime.date(2025, 3, 5), users=[self.member], music=haydn)
+        self.add_play(datetime.date(2025, 3, 4), users=[self.member], music=schubert)
+        params = {"user_id": self.member.id, "start": "2025-03-04"}
+        result = self.get("firsts", **params)
+        self.assertEqual(
+            result["items"],
+            [
+                {
+                    "id": schubert.composer_id,
+                    "name": "슈베르트",
+                    "count": 1,
+                    "first_played": "2025-03-04",
+                }
+            ],
+        )
+        result = self.get("firsts", kind="work", **params)
+        self.assertEqual(result["labels"], ["슈베르트 - 송어"])
+        self.assertEqual(result["items"][0]["first_played"], "2025-03-04")
+
     def test_firsts_count_only_the_plays_in_the_filtered_range(self):
         self.add_play(datetime.date(2024, 9, 2), music=self.symphony)
         result = self.get("firsts", start="2024-03-04", end="2024-03-06")
@@ -1517,17 +1548,21 @@ class StatsTests(StatsRequests, APITestCase):
         self.assertEqual(blank["filters"]["kind"], "composer")
         self.assertEqual(len(blank["items"]), 5)
 
-    def test_firsts_take_two_queries(self):
+    def test_firsts_take_three_queries(self):
+        # The count, the filtered groups, and the first dates of all plays.
         scopes = [
             {},
             {"kind": "work"},
             {"user_id": self.mentee.id, "include_mentees": "true", "kind": "work"},
-            {"start": "2025-01-01"},
+            {"start": "2024-03-05"},
         ]
         for params in scopes:
             with self.subTest(params=params):
-                with self.assertNumQueries(2):
+                with self.assertNumQueries(3):
                     self.get("firsts", **params)
         # The semester's months take one more.
-        with self.assertNumQueries(3):
+        with self.assertNumQueries(4):
             self.get("firsts", semester_id=self.spring_2024.id)
+        # No group in the filter: the first dates are not read.
+        with self.assertNumQueries(2):
+            self.get("firsts", start="2025-01-01")

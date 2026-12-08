@@ -31,9 +31,7 @@ from django.db.models import (
     F,
     Max,
     Min,
-    OuterRef,
     Q,
-    Subquery,
     Value,
     When,
 )
@@ -925,6 +923,7 @@ class FirstPlaysStatsView(APIView):
     그 날짜가 필터 기간(start/end, 또는 학기)에 들고 필터에 드는 선곡이 있는
     대상만, 처음 튼 날·이름·id 순으로 모두 준다. count 는 필터에 드는 선곡 수.
     기간을 주지 않으면 필터에 드는 모든 대상이 해당한다.
+    처음 튼 날은 모든 대상을 쿼리 하나로 한꺼번에 읽는다.
     """
 
     def get(self, request):
@@ -940,25 +939,32 @@ class FirstPlaysStatsView(APIView):
         else:
             id_field, own_field = "music__id", "music_id"
             fields = [id_field, "music__title", "music__composer__name"]
-        first = (
-            TimeMusic.objects.filter(**{own_field: OuterRef(id_field)})
-            .order_by("time__date")
-            .values("time__date")[:1]
-        )
-        rows = (
+        rows = list(
             qs.exclude(**{f"{id_field}__isnull": True})
             .values(*fields)
-            .annotate(first_played=Subquery(first))
+            .annotate(count=Count("id", distinct=True))
+            .order_by()
         )
-        # 끝 날짜는 따로 볼 필요가 없다: 첫 선곡일은 필터에 드는 선곡일보다 늦지 않다.
-        if "start" in applied:
-            rows = rows.filter(
-                first_played__gte=datetime.date.fromisoformat(applied["start"])
+        # 모든 대상의 처음 튼 날을 클럽 전체 선곡에서 한 번에 읽는다.
+        firsts = {}
+        if rows:
+            dates = (
+                TimeMusic.objects.exclude(**{f"{own_field}__isnull": True})
+                .values(own_field)
+                .annotate(first_played=Min("time__date"))
+                .order_by()
             )
-        rows = rows.annotate(count=Count("id", distinct=True)).order_by()
+            # 끝 날짜는 따로 볼 필요가 없다: 첫 선곡일은 필터에 드는 선곡일보다 늦지 않다.
+            if "start" in applied:
+                dates = dates.filter(
+                    first_played__gte=datetime.date.fromisoformat(applied["start"])
+                )
+            firsts = {date[own_field]: date["first_played"] for date in dates}
 
         items = []
         for row in rows:
+            if row[id_field] not in firsts:
+                continue
             if kind == "composer":
                 name = row["music__composer__name"]
             else:
@@ -970,7 +976,7 @@ class FirstPlaysStatsView(APIView):
                     "id": row[id_field],
                     "name": name,
                     "count": row["count"],
-                    "first_played": str(row["first_played"]),
+                    "first_played": str(firsts[row[id_field]]),
                 }
             )
         items.sort(key=lambda item: (item["first_played"], item["name"], item["id"]))
