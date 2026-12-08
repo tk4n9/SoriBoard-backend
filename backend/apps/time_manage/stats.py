@@ -16,6 +16,10 @@ composer_id/music_id/player_id/conductor_id/orchestra_id 를 주면 그 대상�
 센다(차트 items 의 id 로 drill-down). era(중세|바로크|고전|낭만|근현대|미상, stats/eras
 items 의 id)를 주면 era_for 가 그 시대로 분류하는 작곡가의 선곡만 센다.
 
+순위 엔드포인트(stats/composers|works|conductors|orchestras|soloists)는 ?limit=
+만큼 준다(1..100 으로 자름, 기본 15, 숫자가 아니면 15). 정확히 ?limit=all 이면 모든
+그룹을 같은 순서로 준다(앞 N 행이 limit=N 의 답과 같다).
+
 stats/firsts/?kind=composer|work|player|conductor|orchestra 는 클럽 전체에서 처음
 튼 날(필터와 무관)이 필터 기간에 드는 작곡가·곡·연주자·지휘자·오케스트라를 처음 튼
 날, 이름 순으로 준다(학기 결산). items 는 {id, name, count, first_played}, count 는
@@ -428,8 +432,12 @@ def base_queryset(request):
 
 
 def _limit(request, default=15):
+    """?limit= 의 행 수: 1..100 으로 자르고, 정확히 "all" 이면 None(전부)."""
+    value = request.query_params.get("limit", default)
+    if value == "all":
+        return None
     try:
-        return max(1, min(100, int(request.query_params.get("limit", default))))
+        return max(1, min(100, int(value)))
     except (TypeError, ValueError):
         return default
 
@@ -451,6 +459,7 @@ def _top_by(qs, group_field, name_field, limit, id_field=None):
     """공통 top-N 집계. labels/values/items 봉투 부분을 만든다.
 
     선곡 수가 같으면 이름, 그다음 id 순(limit 의 경계도 이 순서를 따른다).
+    limit 이 None 이면 모든 그룹.
     """
     id_field = id_field or group_field
     rows = (
