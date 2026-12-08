@@ -76,10 +76,10 @@ class PlaysTests(PlaysRequests, APITestCase):
         concerto = Music.objects.create(composer=brahms, title="피아노 협주곡 제2번")
         sonata = Music.objects.create(composer=brahms, title="첼로 소나타 제1번")
         prelude = MusicDetail.objects.create(music=cls.suite, semi_title="전주곡")
-        karajan = Conductor.objects.create(name="카라얀")
-        berlin = Orchestra.objects.create(name="베를린 필하모닉")
+        cls.karajan = Conductor.objects.create(name="카라얀")
+        cls.berlin = Orchestra.objects.create(name="베를린 필하모닉")
         cls.cellist = Player.objects.create(name="첼리스트", instrument="첼로")
-        pianist = Player.objects.create(name="피아니스트", instrument="피아노")
+        cls.pianist = Player.objects.create(name="피아니스트", instrument="피아노")
 
         march_4 = cls.session(cls, datetime.date(2024, 3, 4), users=[cls.member])
         cls.march_6 = cls.session(
@@ -105,14 +105,19 @@ class PlaysTests(PlaysRequests, APITestCase):
 
         cls.first = play(march_4, 1, cls.suite, prelude, [cls.cellist])
         cls.second = play(
-            march_4, 2, concerto, conductor=karajan, orchestra=berlin, players=[pianist]
+            march_4,
+            2,
+            concerto,
+            conductor=cls.karajan,
+            orchestra=cls.berlin,
+            players=[cls.pianist],
         )
         # The pianist typed first, though the cellist's row is older.
         cls.duo = play(
             cls.march_6,
             1,
             sonata,
-            players=[pianist, cls.cellist],
+            players=[cls.pianist, cls.cellist],
             is_requested=True,
             cd_id="DG-1",
         )
@@ -155,6 +160,10 @@ class PlaysTests(PlaysRequests, APITestCase):
                 "music_id": self.duo.music_id,
                 "jigi_names": ["지기"],
                 "mentee_names": ["견습 지기"],
+                "conductor_id": None,
+                "orchestra_id": None,
+                # In player_names' order: the pianist has the larger id.
+                "player_ids": [self.pianist.id, self.cellist.id],
             },
         )
         oldest = self.get()["results"][2]
@@ -164,6 +173,20 @@ class PlaysTests(PlaysRequests, APITestCase):
         middle = self.get()["results"][1]
         self.assertEqual(middle["conductor_name"], "카라얀")
         self.assertEqual(middle["orchestra_name"], "베를린 필하모닉")
+        self.assertEqual(middle["conductor_id"], self.karajan.id)
+        self.assertEqual(middle["orchestra_id"], self.berlin.id)
+        self.assertEqual(middle["player_ids"], [self.pianist.id])
+
+    def test_a_rows_performer_ids_list_it_in_plays(self):
+        duo, middle = self.get()["results"][:2]
+        self.assertEqual(
+            self.ids(player_id=duo["player_ids"][0]), [self.duo.id, self.second.id]
+        )
+        self.assertEqual(
+            self.ids(player_id=duo["player_ids"][1]), [self.duo.id, self.first.id]
+        )
+        self.assertEqual(self.ids(conductor_id=middle["conductor_id"]), [middle["id"]])
+        self.assertEqual(self.ids(orchestra_id=middle["orchestra_id"]), [middle["id"]])
 
     def test_a_play_without_music_has_null_ids(self):
         bare = TimeMusic.objects.create(time=self.march_6, order=2, source="LP")
@@ -172,6 +195,9 @@ class PlaysTests(PlaysRequests, APITestCase):
         self.assertIsNone(row["music_id"])
         self.assertIsNone(row["composer_id"])
         self.assertEqual(row["player_names"], [])
+        self.assertIsNone(row["conductor_id"])
+        self.assertIsNone(row["orchestra_id"])
+        self.assertEqual(row["player_ids"], [])
 
     def test_q_matches_each_field_ignoring_case(self):
         cases = [
@@ -438,6 +464,7 @@ class PlaysPagingTests(PlaysRequests, APITestCase):
                 result = self.get(limit=limit)
             self.assertEqual(len(result["results"]), limit)
             self.assertEqual(len(result["results"][-1]["player_names"]), 3)
+            self.assertEqual(len(result["results"][-1]["player_ids"]), 3)
         with self.assertNumQueries(5):
             self.get(q="연주자")
 

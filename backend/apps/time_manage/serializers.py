@@ -345,7 +345,10 @@ class TimeMusicListSerializer(serializers.ModelSerializer):
 
 
 class PlaySerializer(TimeMusicListSerializer):
-    """A row of plays/: the session list's fields, its session and its ids."""
+    """A row of plays/: the session list's fields, its session and its ids.
+    conductor_id and orchestra_id are null when there is none; player_ids
+    follows player_names' order (as typed), so a performer links to the plays
+    narrowed to them (?player_id=, ?conductor_id=, ?orchestra_id=)."""
 
     time_id = serializers.IntegerField(read_only=True)
     date = serializers.DateField(source="time.date", read_only=True)
@@ -356,6 +359,9 @@ class PlaySerializer(TimeMusicListSerializer):
     music_id = serializers.IntegerField(read_only=True)
     jigi_names = serializers.SerializerMethodField()
     mentee_names = serializers.SerializerMethodField()
+    conductor_id = serializers.IntegerField(read_only=True, allow_null=True)
+    orchestra_id = serializers.IntegerField(read_only=True, allow_null=True)
+    player_ids = serializers.SerializerMethodField()
 
     class Meta(TimeMusicListSerializer.Meta):
         fields = TimeMusicListSerializer.Meta.fields + [
@@ -366,7 +372,14 @@ class PlaySerializer(TimeMusicListSerializer):
             "music_id",
             "jigi_names",
             "mentee_names",
+            "conductor_id",
+            "orchestra_id",
+            "player_ids",
         ]
+
+    def get_player_ids(self, obj):
+        # The players_as_typed() prefetch, as player_names: no extra query.
+        return [player.id for player in obj.players.all()]
 
     def get_jigi_names(self, obj):
         return [user.name for user in obj.time.users.all()]
