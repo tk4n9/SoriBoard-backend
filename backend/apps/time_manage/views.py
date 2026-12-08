@@ -376,13 +376,33 @@ class SwapOrderView(APIView):
         return Response({"message": "Order swapped successfully."})
 
 
+def loose_match_ids(model, field, q):
+    """The ids of the model's rows whose field, normalized as catalog/duplicates/
+    groups names (normalize_name), contains q normalized, in one query. Rows
+    whose field holds q as typed are left out: icontains finds them already.
+    A q that normalizes to nothing (" . - ") matches no row, with no query."""
+    # catalog.py imports this module, so its normalize_name is imported here.
+    from .catalog import normalize_name
+
+    key = normalize_name(q)
+    if not key:
+        return []
+    return [
+        row_id
+        for row_id, name in model.objects.values_list("id", field)
+        if q not in name and key in normalize_name(name)
+    ]
+
+
 class ComposerViewSet(
     SQLiteIdMixin, mixins.UpdateModelMixin, viewsets.ReadOnlyModelViewSet
 ):
     """Composers, most played first (ties by name, then id). The list takes
-    ?q= (name contains) and ?limit= (the first n); without them it lists
-    every composer. PATCH corrects one composer's birth_year and era_override;
-    there is no PUT."""
+    ?q= (name contains), ?loose=true (q also finds names that differ only by
+    case, spaces, dots, dashes or NFKC form, as catalog/duplicates/ groups
+    them) and ?limit= (the first n); without them it lists every composer.
+    PATCH corrects one composer's birth_year and era_override; there is no
+    PUT."""
 
     serializer_class = ComposerSerializer
     http_method_names = ["get", "patch", "head", "options"]
@@ -398,7 +418,10 @@ class ComposerViewSet(
         query.is_valid(raise_exception=True)
         q = query.validated_data.get("q", "").strip()
         if q:
-            composers = composers.filter(name__icontains=q)
+            matches = Q(name__icontains=q)
+            if query.validated_data["loose"]:
+                matches |= Q(id__in=loose_match_ids(Composer, "name", q))
+            composers = composers.filter(matches)
         limit = query.validated_data.get("limit")
         if limit is not None:
             composers = composers[:limit]
@@ -539,9 +562,12 @@ class PlaysPagination(LimitOffsetPagination):
 class PlaysView(generics.ListAPIView):
     """Plays across all 타임, newest first, in pages of {count, next, previous,
     results}. ?q= matches composer, title, 세부 제목, a player's name or
-    instrument, conductor or orchestra. The stats filter (build_timemusic_filter:
-    start, end, semester_id, user_id with include_mentees, composer_id, music_id,
-    player_id, conductor_id, orchestra_id, era) narrows the plays as in stats/,
+    instrument, conductor or orchestra; with ?loose=true the five names (not
+    instrument or 세부 제목) also match when they differ only by case, spaces,
+    dots, dashes or NFKC form, as catalog/duplicates/ groups them. The stats
+    filter (build_timemusic_filter: start, end, semester_id, user_id with
+    include_mentees, composer_id, music_id, player_id, conductor_id,
+    orchestra_id, era) narrows the plays as in stats/,
     so a stats card (a 시대 slice too, ?era=<its id>) links to the plays it
     counted; ?requested=true|false keeps only or no 신청곡 (absent: both)."""
 
@@ -562,17 +588,27 @@ class PlaysView(generics.ListAPIView):
         q = query.validated_data.get("q", "").strip()
         if q:
             # A subquery, not a join: a play whose two players match is one row.
-            players = TimeMusic.players.through.objects.filter(
-                Q(player__name__icontains=q) | Q(player__instrument__icontains=q)
+            player_matches = Q(player__name__icontains=q) | Q(
+                player__instrument__icontains=q
             )
-            plays = plays.filter(
+            matches = (
                 Q(music__composer__name__icontains=q)
                 | Q(music__title__icontains=q)
                 | Q(music_detail__semi_title__icontains=q)
                 | Q(conductor__name__icontains=q)
                 | Q(orchestra__name__icontains=q)
-                | Q(id__in=players.values("timemusic_id"))
             )
+            if query.validated_data["loose"]:
+                # One read per name table; the ids join the same filter.
+                player_matches |= Q(player_id__in=loose_match_ids(Player, "name", q))
+                matches |= (
+                    Q(music__composer_id__in=loose_match_ids(Composer, "name", q))
+                    | Q(music_id__in=loose_match_ids(Music, "title", q))
+                    | Q(conductor_id__in=loose_match_ids(Conductor, "name", q))
+                    | Q(orchestra_id__in=loose_match_ids(Orchestra, "name", q))
+                )
+            players = TimeMusic.players.through.objects.filter(player_matches)
+            plays = plays.filter(matches | Q(id__in=players.values("timemusic_id")))
 
         return (
             plays.select_related(

@@ -87,10 +87,11 @@ class ComposerSerializer(serializers.ModelSerializer):
 
 
 class ComposerQuerySerializer(serializers.Serializer):
-    """Query of GET composers/: q (name contains) and limit. A blank value is
-    no filter."""
+    """Query of GET composers/: q (name contains), loose and limit. A blank
+    value is no filter."""
 
     q = serializers.CharField(required=False, allow_blank=True)
+    loose = serializers.BooleanField(required=False, default=False)
     # Past SQLite's 64-bit INTEGER the driver raises OverflowError (500).
     limit = serializers.IntegerField(required=False, min_value=1, max_value=2**63 - 1)
 
@@ -389,10 +390,11 @@ class PlaySerializer(TimeMusicListSerializer):
 
 
 class PlaysQuerySerializer(StatsFilterSerializer):
-    """Query of GET plays/: the stats filter, q and requested. A blank value
-    (?start=) is no filter."""
+    """Query of GET plays/: the stats filter, q, loose and requested. A blank
+    value (?start=) is no filter."""
 
     q = serializers.CharField(required=False, allow_blank=True)
+    loose = serializers.BooleanField(required=False, default=False)
     # Without default=None a missing ?requested= would read as False.
     requested = serializers.BooleanField(allow_null=True, default=None)
 
