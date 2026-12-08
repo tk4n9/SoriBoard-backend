@@ -541,9 +541,9 @@ class PlaysView(generics.ListAPIView):
     results}. ?q= matches composer, title, 세부 제목, a player's name or
     instrument, conductor or orchestra. The stats filter (build_timemusic_filter:
     start, end, semester_id, user_id with include_mentees, composer_id, music_id,
-    player_id, conductor_id, orchestra_id) narrows the plays as in stats/, so a
-    stats card links to the plays it counted; ?requested=true|false keeps only
-    or no 신청곡 (absent: both)."""
+    player_id, conductor_id, orchestra_id, era) narrows the plays as in stats/,
+    so a stats card (a 시대 slice too, ?era=<its id>) links to the plays it
+    counted; ?requested=true|false keeps only or no 신청곡 (absent: both)."""
 
     serializer_class = PlaySerializer
     pagination_class = PlaysPagination

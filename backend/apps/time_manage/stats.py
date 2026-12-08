@@ -13,7 +13,8 @@ play history = TimeMusic ⨝ TimeInfo. 모든 엔드포인트는 공통 필터(`
 
 필터 파라미터 형식이 틀리면 400 과 DRF 필드별 오류(예: {"start": [...]})를 돌려준다.
 composer_id/music_id/player_id/conductor_id/orchestra_id 를 주면 그 대상의 선곡만
-센다(차트 items 의 id 로 drill-down).
+센다(차트 items 의 id 로 drill-down). era(중세|바로크|고전|낭만|근현대|미상, stats/eras
+items 의 id)를 주면 era_for 가 그 시대로 분류하는 작곡가의 선곡만 센다.
 
 stats/firsts/?kind=composer|work 는 클럽 전체에서 처음 튼 날(필터와 무관)이 필터
 기간에 드는 작곡가·곡을 처음 튼 날, 이름 순으로 준다(학기 결산). items 는
@@ -71,6 +72,37 @@ def era_for(birth_year, override=None):
         if upper is None or birth_year < upper:
             return label
     return "미상"
+
+
+def era_q(label):
+    """TimeMusic Q: era_for 가 label 로 분류하는 선곡(SQL, 조인만 더해 쿼리 수는 같다).
+
+    유효한 보정(ERA_ORDER 의 라벨)이 있으면 그 라벨, 없으면(NULL, "", "20세기" 등)
+    출생년도 구간 [하한, 상한)으로 본다. 미상은 곡 없는 선곡, 보정 "미상",
+    또는 유효한 보정도 출생년도도 없는 작곡가의 선곡.
+    """
+    override = "music__composer__era_override"
+    year = "music__composer__birth_year"
+    no_override = ~Q(**{f"{override}__in": ERA_ORDER})
+    if label == "미상":
+        return (
+            Q(music__composer__isnull=True)
+            | Q(**{override: "미상"})
+            | (no_override & Q(**{f"{year}__isnull": True}))
+        )
+    lower = None
+    for name, upper in ERA_BUCKETS:
+        if name == label:
+            break
+        lower = upper
+    years = Q(**{f"{year}__isnull": False})
+    if lower is not None:
+        years &= Q(**{f"{year}__gte": lower})
+    if upper is not None:
+        years &= Q(**{f"{year}__lt": upper})
+    return Q(music__composer__isnull=False) & (
+        Q(**{override: label}) | (no_override & years)
+    )
 
 
 def era_counts(qs):
@@ -300,6 +332,7 @@ class StatsFilterSerializer(serializers.Serializer):
     player_id = serializers.IntegerField(required=False, **_ID_RANGE)
     conductor_id = serializers.IntegerField(required=False, **_ID_RANGE)
     orchestra_id = serializers.IntegerField(required=False, **_ID_RANGE)
+    era = serializers.ChoiceField(choices=ERA_ORDER, required=False)
 
 
 # 대상 id 파라미터 → TimeMusic 필드. player_id 는 M2M 이라 따로 처리한다.
@@ -315,7 +348,7 @@ def build_timemusic_filter(params):
     """쿼리 파라미터를 TimeMusic 필터(Q 객체)로 변환.
 
     지원 파라미터: start, end (YYYY-MM-DD), semester_id, user_id, include_mentees,
-    composer_id, music_id, player_id, conductor_id, orchestra_id (모두 AND).
+    composer_id, music_id, player_id, conductor_id, orchestra_id, era (모두 AND).
     적용된 필터 정보를 함께 돌려준다(응답 봉투의 filters 필드).
     날짜/id 형식이 틀리면 ValidationError(400)를 던진다.
     """
@@ -371,6 +404,11 @@ def build_timemusic_filter(params):
         through = TimeMusic.players.through.objects.filter(player_id=player_id)
         q &= Q(id__in=through.values("timemusic_id"))
         applied["player_id"] = player_id
+
+    era = filters.validated_data.get("era")
+    if era:
+        q &= era_q(era)
+        applied["era"] = era
 
     return q, applied
 
