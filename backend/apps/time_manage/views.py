@@ -600,7 +600,9 @@ class PlaysView(generics.ListAPIView):
     include_mentees, composer_id, music_id, player_id, conductor_id,
     orchestra_id, era, requested) narrows the plays as in stats/,
     so a stats card (a 시대 slice too, ?era=<its id>) links to the plays it
-    counted; ?requested=true|false keeps only or no 신청곡 (absent: both)."""
+    counted; ?requested=true|false keeps only or no 신청곡 (absent: both).
+    ?order=oldest lists them oldest first, the exact reverse (date, 타임,
+    order, id); newest, blank or absent is newest first."""
 
     serializer_class = PlaySerializer
     pagination_class = PlaysPagination
@@ -620,12 +622,16 @@ class PlaysView(generics.ListAPIView):
             for term in terms:
                 plays = plays.filter(play_search(term, loose))
 
+        if query.validated_data.get("order") == "oldest":
+            ordering = ("time__date", "time__time", "order", "id")
+        else:  # newest, blank or absent
+            ordering = ("-time__date", "-time__time", "-order", "-id")
         return (
             plays.select_related(
                 "time", "music__composer", "music_detail", "conductor", "orchestra"
             )
             .prefetch_related(players_as_typed(), "time__users", "time__mentees")
-            .order_by("-time__date", "-time__time", "-order", "-id")
+            .order_by(*ordering)
         )
 
 

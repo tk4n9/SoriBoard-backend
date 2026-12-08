@@ -400,12 +400,15 @@ def search_words(q):
 
 
 class PlaysQuerySerializer(StatsFilterSerializer):
-    """Query of GET plays/: the stats filter (requested included), q, loose and
-    words. A blank value (?start=) is no filter."""
+    """Query of GET plays/: the stats filter (requested included), q, loose,
+    words and order. A blank value (?start=, ?order=) is no filter (newest)."""
 
     q = serializers.CharField(required=False, allow_blank=True)
     loose = serializers.BooleanField(required=False, default=False)
     words = serializers.BooleanField(required=False, default=False)
+    order = serializers.ChoiceField(
+        choices=["newest", "oldest"], required=False, allow_blank=True
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

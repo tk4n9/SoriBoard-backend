@@ -140,6 +140,47 @@ class PlaysTests(PlaysRequests, APITestCase):
             [tie_b.id, tie_a.id, self.duo.id, self.second.id, self.first.id],
         )
 
+    def test_order_oldest_is_the_exact_reverse_and_newest_or_blank_is_today(self):
+        # The same data: a later 타임 on one date, two plays sharing an order.
+        later = self.session(datetime.date(2024, 3, 6), time=3)
+        tie_a = TimeMusic.objects.create(time=later, order=1, source="CD")
+        tie_b = TimeMusic.objects.create(time=later, order=1, source="CD")
+        newest = [tie_b.id, tie_a.id, self.duo.id, self.second.id, self.first.id]
+        self.assertEqual(self.ids(order="oldest"), newest[::-1])
+        self.assertEqual(self.ids(order="newest"), newest)
+        self.assertEqual(self.ids(order=""), newest)
+        self.assertEqual(self.ids(), newest)
+
+    def test_order_oldest_pages_by_limit_and_offset_and_links_keep_it(self):
+        later = self.session(datetime.date(2024, 3, 6), time=3)
+        tie_a = TimeMusic.objects.create(time=later, order=1, source="CD")
+        tie_b = TimeMusic.objects.create(time=later, order=1, source="CD")
+        result = self.get(order="oldest", limit=2, offset=2)
+        self.assertEqual(result["count"], 5)
+        self.assertEqual(
+            [row["id"] for row in result["results"]], [self.duo.id, tie_a.id]
+        )
+        self.assertIn("order=oldest", result["next"])
+        self.assertIn("order=oldest", result["previous"])
+        following = self.client.get(result["next"]).json()
+        self.assertEqual([row["id"] for row in following["results"]], [tie_b.id])
+
+    def test_order_oldest_combines_with_q_and_the_stats_filter(self):
+        brahms = self.duo.music.composer_id
+        self.assertEqual(
+            self.ids(order="oldest", composer_id=brahms), [self.second.id, self.duo.id]
+        )
+        self.assertEqual(
+            self.ids(order="oldest", q="첼로"), [self.first.id, self.duo.id]
+        )
+        self.assertEqual(
+            self.ids(order="oldest", q="첼로", composer_id=brahms), [self.duo.id]
+        )
+        self.assertEqual(
+            self.ids(order="oldest", requested="false"),
+            [self.first.id, self.second.id],
+        )
+
     def test_a_row_has_the_session_list_fields_its_session_and_ids(self):
         self.assertEqual(
             self.get()["results"][0],
@@ -376,16 +417,21 @@ class PlaysTests(PlaysRequests, APITestCase):
             ("conductor_id", "-"),
             ("orchestra_id", "1e3"),
             ("requested", "maybe"),
+            ("order", "asc"),
+            ("order", "OLDEST"),
         ]:
             with self.subTest(param=param, value=value):
                 response = self.client.get(reverse("plays"), {param: value})
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(list(response.json()), [param])
         response = self.client.get(
-            reverse("plays"), {"start": "bad", "composer_id": "x", "requested": "2"}
+            reverse("plays"),
+            {"start": "bad", "composer_id": "x", "requested": "2", "order": "up"},
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(set(response.json()), {"start", "composer_id", "requested"})
+        self.assertEqual(
+            set(response.json()), {"start", "composer_id", "requested", "order"}
+        )
 
     def test_page_links_keep_the_filters(self):
         brahms = self.duo.music.composer_id
@@ -467,6 +513,9 @@ class PlaysPagingTests(PlaysRequests, APITestCase):
             self.assertEqual(len(result["results"][-1]["player_ids"]), 3)
         with self.assertNumQueries(5):
             self.get(q="연주자")
+        with self.assertNumQueries(5):
+            result = self.get(order="oldest", limit=100)
+        self.assertEqual(len(result["results"]), 100)
 
     def test_the_stats_filters_add_no_query_but_the_semester_lookup(self):
         filters = {
