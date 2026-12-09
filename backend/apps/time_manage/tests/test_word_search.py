@@ -18,6 +18,7 @@ from apps.time_manage.models import (
     TimeMusic,
     User,
 )
+from apps.time_manage.views import play_loose_ids
 
 EMPTY_PAGE = {"count": 0, "next": None, "previous": None, "results": []}
 
@@ -319,7 +320,131 @@ class WordPlaysQueryCountTests(WordPlaysRequests, APITestCase):
         self.assertEqual(result["count"], 30)
         self.assertEqual(len(result["results"][-1]["player_ids"]), 2)
 
-    def test_with_loose_each_word_reads_the_five_name_tables(self):
-        with self.assertNumQueries(5 + 5 * 2):
+    def test_with_loose_the_five_name_tables_are_read_once(self):
+        with self.assertNumQueries(5 + 5):
             result = self.get(q="교향곡 가상지휘자", words="true", loose="true")
         self.assertEqual(result["count"], 30)
+
+    def test_ten_loose_words_still_read_each_name_table_once(self):
+        ten = "교향곡 가상지휘자 연주자 피아노 가상 3번 가단조 작곡가B 지휘자 연주자0"
+        self.assertEqual(len(ten.split()), 10)
+        with self.assertNumQueries(5 + 5):
+            result = self.get(q=ten, words="true", loose="true")
+        self.assertEqual(result["count"], 30)
+
+
+class WordLooseReadOnceTests(WordPlaysRequests, APITestCase):
+    """With words and loose the name tables are read once per request; each word
+    still finds what its own one-word loose search finds."""
+
+    @classmethod
+    def setUpTestData(cls):
+        info = make_session(datetime.date(2024, 3, 4))
+        cls.order = 0
+
+        def play(composer, title, **fields):
+            cls.order += 1
+            return TimeMusic.objects.create(
+                time=info,
+                order=cls.order,
+                source="CD",
+                music=Music.objects.create(composer=composer, title=title),
+                **fields,
+            )
+
+        cls.spaced_play = play(
+            Composer.objects.create(name="J. S. Bach"), "마태 수난곡"
+        )
+        cls.dotted_play = play(
+            Composer.objects.create(name="J.S.Bach"),
+            "푸가 BWV 578",
+            conductor=Conductor.objects.create(name="H. von Karajan"),
+        )
+        cls.dashed_play = play(Composer.objects.create(name="바흐-가상"), "소품")
+        cls.dashed_play.players.set(
+            [Player.objects.create(name="Von Karajan", instrument="피아노")]
+        )
+        cls.plain_play = play(
+            Composer.objects.create(name="가상 작곡가"),
+            "마태 소품",
+            orchestra=Orchestra.objects.create(name="von-karajan 필하모닉"),
+        )
+        cls.korsakov_play = play(
+            Composer.objects.create(name="Rimsky-Korsakov"), "세헤라자데"
+        )
+
+    def test_the_words_find_what_their_one_word_loose_searches_share(self):
+        for q in (
+            "JS Bach 마태",  # a word that matches only loosely
+            "vonkarajan",  # one word in three tables: conductor, player, orchestra
+            "vonkarajan jsbach",
+            "소품 von-karajan",
+            "jsbach jsbach 마태",  # a repeated word
+            "바흐 -",  # a word of only punctuation next to a real one
+            "- jsbach",
+            ". 마태",
+            "rimskykorsakov 세헤라자데",
+            "jsbach 없는말",
+        ):
+            with self.subTest(q=q):
+                shared = set(self.ids(limit=100))
+                for word in q.split():
+                    shared &= set(self.ids(q=word, loose="true", limit=100))
+                self.assertEqual(
+                    self.ids(q=q, words="true", loose="true", limit=100),
+                    sorted(shared),
+                )
+        self.assertEqual(
+            self.ids(q="vonkarajan", words="true", loose="true"),
+            sorted([self.dotted_play.id, self.dashed_play.id, self.plain_play.id]),
+        )
+        self.assertEqual(
+            self.ids(q="vonkarajan jsbach", words="true", loose="true"),
+            [self.dotted_play.id],
+        )
+
+    def test_a_word_of_only_punctuation_next_to_a_word_matches_as_typed(self):
+        # "-" adds no loose ids and reads no table; "바흐" still reads the five.
+        with self.assertNumQueries(5 + 5):
+            result = self.get(q="바흐 -", words="true", loose="true")
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(
+            [row["id"] for row in result["results"]], [self.dashed_play.id]
+        )
+        # As typed, "-" is in the orchestra "von-karajan 필하모닉" of '마태 소품'.
+        self.assertEqual(
+            self.ids(q="- 마태", words="true", loose="true"), [self.plain_play.id]
+        )
+
+    def test_every_word_of_only_punctuation_reads_no_table(self):
+        with self.assertNumQueries(1):
+            self.assertEqual(self.get(q=". -", words="true", loose="true"), EMPTY_PAGE)
+
+    def test_the_plain_page_is_the_same_with_or_without_words(self):
+        for q in ("JS Bach", "vonkarajan", "바흐"):
+            with self.subTest(q=q):
+                self.assertEqual(
+                    self.get(q=q, words="true", loose="true"),
+                    self.get(q=q, loose="true"),
+                )
+
+    def test_each_word_gets_its_own_ids_and_none_it_holds_as_typed(self):
+        with self.assertNumQueries(5):
+            found = play_loose_ids(["S. Bach", "vonkarajan", "-", "a"])
+        spaced = self.spaced_play.music.composer_id
+        dotted = self.dotted_play.music.composer_id
+        # "J. S. Bach" holds "S. Bach" as typed: icontains finds it, not the ids.
+        self.assertEqual(found["S. Bach"][Composer], [dotted])
+        self.assertNotIn(spaced, found["S. Bach"][Composer])
+        self.assertEqual(found["S. Bach"][Conductor], [])
+        self.assertEqual(
+            found["vonkarajan"][Conductor], [self.dotted_play.conductor_id]
+        )
+        self.assertEqual(found["vonkarajan"][Orchestra], [self.plain_play.orchestra_id])
+        self.assertEqual(len(found["vonkarajan"][Player]), 1)
+        self.assertEqual(found["vonkarajan"][Composer], [])
+        self.assertEqual(found["-"], {model: [] for model in found["-"]})
+        self.assertEqual(len(found["-"]), 5)
+        # Every name holding "a" spells it as typed ("Bach", "Karajan"): a broad
+        # word puts no ids in the SQL IN list, since icontains finds those names.
+        self.assertEqual(found["a"], {model: [] for model in found["a"]})

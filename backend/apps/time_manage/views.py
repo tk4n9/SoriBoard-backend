@@ -382,17 +382,27 @@ def loose_match_ids(model, field, q):
     groups names (normalize_name), contains q normalized, in one query. Rows
     whose field holds q as typed are left out: icontains finds them already.
     A q that normalizes to nothing (" . - ") matches no row, with no query."""
+    return loose_match_ids_per_term(model, field, [q])[q]
+
+
+def loose_match_ids_per_term(model, field, terms):
+    """{term: loose_match_ids(model, field, term)} for each term, reading the
+    table once for all of them, and not at all when every term normalizes to
+    nothing. Each name is normalized once."""
     # catalog.py imports this module, so its normalize_name is imported here.
     from .catalog import normalize_name
 
-    key = normalize_name(q)
-    if not key:
-        return []
-    return [
-        row_id
-        for row_id, name in model.objects.values_list("id", field)
-        if q not in name and key in normalize_name(name)
-    ]
+    keys = {term: normalize_name(term) for term in terms}
+    found = {term: [] for term in terms}
+    searched = [term for term in found if keys[term]]
+    if not searched:
+        return found
+    for row_id, name in model.objects.values_list("id", field):
+        normalized = normalize_name(name)
+        for term in searched:
+            if term not in name and keys[term] in normalized:
+                found[term].append(row_id)
+    return found
 
 
 class ComposerViewSet(
@@ -560,10 +570,33 @@ class PlaysPagination(LimitOffsetPagination):
     max_limit = 100
 
 
-def play_search(term, loose):
+# The five names plays/?loose=true matches loosely, as (model, field).
+LOOSE_PLAY_NAMES = (
+    (Player, "name"),
+    (Composer, "name"),
+    (Music, "title"),
+    (Conductor, "name"),
+    (Orchestra, "name"),
+)
+
+
+def play_loose_ids(terms):
+    """{term: {model: ids}}: for each term, the ids loose_match_ids finds in each
+    of the five name tables, with each table read once whatever the number of
+    terms (none read when every term normalizes to nothing)."""
+    per_model = {
+        model: loose_match_ids_per_term(model, field, terms)
+        for model, field in LOOSE_PLAY_NAMES
+    }
+    return {
+        term: {model: ids[term] for model, ids in per_model.items()} for term in terms
+    }
+
+
+def play_search(term, loose_ids=None):
     """The Q that keeps a play whose composer, title, 세부 제목, a player's name or
-    instrument, conductor or orchestra contains term; with loose, the five names
-    also match as loose_match_ids finds them (one read per name table)."""
+    instrument, conductor or orchestra contains term; with loose_ids (the term's
+    {model: ids} from play_loose_ids), the five names also match by those ids."""
     # A subquery, not a join: a play whose two players match is one row.
     player_matches = Q(player__name__icontains=term) | Q(
         player__instrument__icontains=term
@@ -575,14 +608,14 @@ def play_search(term, loose):
         | Q(conductor__name__icontains=term)
         | Q(orchestra__name__icontains=term)
     )
-    if loose:
-        # One read per name table; the ids join the same filter.
-        player_matches |= Q(player_id__in=loose_match_ids(Player, "name", term))
+    if loose_ids is not None:
+        # The ids join the same filter.
+        player_matches |= Q(player_id__in=loose_ids[Player])
         matches |= (
-            Q(music__composer_id__in=loose_match_ids(Composer, "name", term))
-            | Q(music_id__in=loose_match_ids(Music, "title", term))
-            | Q(conductor_id__in=loose_match_ids(Conductor, "name", term))
-            | Q(orchestra_id__in=loose_match_ids(Orchestra, "name", term))
+            Q(music__composer_id__in=loose_ids[Composer])
+            | Q(music_id__in=loose_ids[Music])
+            | Q(conductor_id__in=loose_ids[Conductor])
+            | Q(orchestra_id__in=loose_ids[Orchestra])
         )
     players = TimeMusic.players.through.objects.filter(player_matches)
     return matches | Q(id__in=players.values("timemusic_id"))
@@ -596,7 +629,8 @@ class PlaysView(generics.ListAPIView):
     dots, dashes or NFKC form, as catalog/duplicates/ groups them. With
     ?words=true q is split on whitespace (up to 10 distinct words, else a 400)
     and a play is kept when every word matches, each in any one of those
-    fields (with loose, each word loosely), so "바흐 마태" finds the piece. The stats
+    fields (with loose, each word loosely, the name tables read once per
+    request), so "바흐 마태" finds the piece. The stats
     filter (build_timemusic_filter: start, end, semester_id, user_id with
     include_mentees, composer_id, music_id, player_id, conductor_id,
     orchestra_id, era, requested) narrows the plays as in stats/,
@@ -620,11 +654,12 @@ class PlaysView(generics.ListAPIView):
 
         q = query.validated_data.get("q", "").strip()
         if q:
-            loose = query.validated_data["loose"]
             # With words, every word has to match, each in any one field.
             terms = search_words(q) if query.validated_data["words"] else [q]
+            # With loose, each name table is read once for all the words.
+            loose_ids = play_loose_ids(terms) if query.validated_data["loose"] else {}
             for term in terms:
-                plays = plays.filter(play_search(term, loose))
+                plays = plays.filter(play_search(term, loose_ids.get(term)))
 
         cd_id = query.validated_data.get("cd_id", "").strip()
         if cd_id:
