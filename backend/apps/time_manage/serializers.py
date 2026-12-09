@@ -349,7 +349,9 @@ class PlaySerializer(TimeMusicListSerializer):
     """A row of plays/: the session list's fields, its session and its ids.
     conductor_id and orchestra_id are null when there is none; player_ids
     follows player_names' order (as typed), so a performer links to the plays
-    narrowed to them (?player_id=, ?conductor_id=, ?orchestra_id=)."""
+    narrowed to them (?player_id=, ?conductor_id=, ?orchestra_id=). jigi_ids
+    and mentee_ids follow jigi_names' and mentee_names' order (empty when there
+    is none), so a 지기 links to their plays (?user_id=, ?include_mentees=)."""
 
     time_id = serializers.IntegerField(read_only=True)
     date = serializers.DateField(source="time.date", read_only=True)
@@ -360,6 +362,8 @@ class PlaySerializer(TimeMusicListSerializer):
     music_id = serializers.IntegerField(read_only=True)
     jigi_names = serializers.SerializerMethodField()
     mentee_names = serializers.SerializerMethodField()
+    jigi_ids = serializers.SerializerMethodField()
+    mentee_ids = serializers.SerializerMethodField()
     conductor_id = serializers.IntegerField(read_only=True, allow_null=True)
     orchestra_id = serializers.IntegerField(read_only=True, allow_null=True)
     player_ids = serializers.SerializerMethodField()
@@ -373,6 +377,8 @@ class PlaySerializer(TimeMusicListSerializer):
             "music_id",
             "jigi_names",
             "mentee_names",
+            "jigi_ids",
+            "mentee_ids",
             "conductor_id",
             "orchestra_id",
             "player_ids",
@@ -387,6 +393,14 @@ class PlaySerializer(TimeMusicListSerializer):
 
     def get_mentee_names(self, obj):
         return [user.name for user in obj.time.mentees.all()]
+
+    # The time__users and time__mentees prefetch, as the names: the same order
+    # and no extra query.
+    def get_jigi_ids(self, obj):
+        return [user.id for user in obj.time.users.all()]
+
+    def get_mentee_ids(self, obj):
+        return [user.id for user in obj.time.mentees.all()]
 
 
 # Each word adds one OR-group to the WHERE clause; SQLite refuses an expression

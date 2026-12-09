@@ -201,6 +201,8 @@ class PlaysTests(PlaysRequests, APITestCase):
                 "music_id": self.duo.music_id,
                 "jigi_names": ["지기"],
                 "mentee_names": ["견습 지기"],
+                "jigi_ids": [self.member.id],
+                "mentee_ids": [self.mentee.id],
                 "conductor_id": None,
                 "orchestra_id": None,
                 # In player_names' order: the pianist has the larger id.
@@ -211,6 +213,7 @@ class PlaysTests(PlaysRequests, APITestCase):
         self.assertEqual(oldest["music_semi_title"], "전주곡")
         self.assertEqual(oldest["composer_id"], self.bach.id)
         self.assertEqual(oldest["mentee_names"], [])
+        self.assertEqual(oldest["mentee_ids"], [])
         middle = self.get()["results"][1]
         self.assertEqual(middle["conductor_name"], "카라얀")
         self.assertEqual(middle["orchestra_name"], "베를린 필하모닉")
@@ -228,6 +231,37 @@ class PlaysTests(PlaysRequests, APITestCase):
         )
         self.assertEqual(self.ids(conductor_id=middle["conductor_id"]), [middle["id"]])
         self.assertEqual(self.ids(orchestra_id=middle["orchestra_id"]), [middle["id"]])
+
+    def test_jigi_ids_follow_jigi_names_and_each_lists_the_play_by_user_id(self):
+        # Two 지기 of one name: the later-created (higher id) one has the
+        # larger year_id, so User.Meta.ordering (-year_id) lists it first.
+        first = User.objects.create(name="가상지기", major="국문학과", year_id="20")
+        second = User.objects.create(name="가상지기", major="국문학과", year_id="24")
+        apprentice = User.objects.create(name="견습", major="화학과", year_id="25")
+        info = self.session(
+            datetime.date(2024, 3, 8), users=[first, second], mentees=[apprentice]
+        )
+        play = TimeMusic.objects.create(time=info, order=1, source="CD")
+        row = self.get()["results"][0]
+        self.assertEqual(row["id"], play.id)
+        self.assertEqual(row["jigi_names"], ["가상지기", "가상지기"])
+        self.assertEqual(row["jigi_ids"], [second.id, first.id])
+        self.assertEqual(row["mentee_names"], ["견습"])
+        self.assertEqual(row["mentee_ids"], [apprentice.id])
+        for user_id in row["jigi_ids"]:
+            with self.subTest(user_id=user_id):
+                self.assertEqual(self.ids(user_id=user_id), [play.id])
+        self.assertEqual(
+            self.ids(user_id=row["mentee_ids"][0], include_mentees="true"),
+            [play.id],
+        )
+
+    def test_a_session_without_mentees_has_empty_mentee_ids(self):
+        row = self.get()["results"][1]
+        self.assertEqual(row["id"], self.second.id)
+        self.assertEqual(row["mentee_names"], [])
+        self.assertEqual(row["mentee_ids"], [])
+        self.assertEqual(row["jigi_ids"], [self.member.id])
 
     def test_a_play_without_music_has_null_ids(self):
         bare = TimeMusic.objects.create(time=self.march_6, order=2, source="LP")
@@ -511,6 +545,8 @@ class PlaysPagingTests(PlaysRequests, APITestCase):
             self.assertEqual(len(result["results"]), limit)
             self.assertEqual(len(result["results"][-1]["player_names"]), 3)
             self.assertEqual(len(result["results"][-1]["player_ids"]), 3)
+            self.assertEqual(result["results"][-1]["jigi_ids"], [self.member.id])
+            self.assertEqual(result["results"][-1]["mentee_ids"], [self.mentee.id])
         with self.assertNumQueries(5):
             self.get(q="연주자")
         with self.assertNumQueries(5):
