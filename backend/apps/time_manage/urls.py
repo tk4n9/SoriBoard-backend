@@ -11,6 +11,8 @@ from .stats import (
     PlaysOverTimeStatsView,
     EraDistributionStatsView,
     GenreDistributionStatsView,
+    WeekdayDistributionStatsView,
+    SlotDistributionStatsView,
     DiversityStatsView,
     FirstPlaysStatsView,
 )
@@ -70,6 +72,10 @@ urlpatterns = [
     path("stats/timeline/", PlaysOverTimeStatsView.as_view(), name="stats-timeline"),
     path("stats/eras/", EraDistributionStatsView.as_view(), name="stats-eras"),
     path("stats/genres/", GenreDistributionStatsView.as_view(), name="stats-genres"),
+    path(
+        "stats/weekdays/", WeekdayDistributionStatsView.as_view(), name="stats-weekdays"
+    ),
+    path("stats/slots/", SlotDistributionStatsView.as_view(), name="stats-slots"),
     path("stats/diversity/", DiversityStatsView.as_view(), name="stats-diversity"),
     path("stats/firsts/", FirstPlaysStatsView.as_view(), name="stats-firsts"),
     # 카탈로그 품질

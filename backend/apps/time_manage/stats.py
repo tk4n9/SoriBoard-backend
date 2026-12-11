@@ -26,6 +26,11 @@ stats/firsts/?kind=composer|work|player|conductor|orchestra 는 클럽 전체에
 튼 날(필터와 무관)이 필터 기간에 드는 작곡가·곡·연주자·지휘자·오케스트라를 처음 튼
 날, 이름 순으로 준다(학기 결산). items 는 {id, name, count, first_played}, count 는
 필터에 드는 선곡 수.
+
+stats/weekdays 와 stats/slots 는 선곡을 그 타임의 요일(id 0=월 … 6=일, 시간표와 같다)
+과 타임 번호(id = 타임, 라벨 "N타임")로 센다. items 는 {id, name, count, sessions},
+sessions 는 그 선곡이 있는 서로 다른 타임 수. 선곡이 없는 요일·타임은 빼고 요일·타임
+순으로 준다.
 """
 
 import datetime
@@ -43,7 +48,12 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Concat, TruncMonth, TruncWeek
+from django.db.models.functions import (
+    Concat,
+    ExtractIsoWeekDay,
+    TruncMonth,
+    TruncWeek,
+)
 from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -848,6 +858,82 @@ class GenreDistributionStatsView(APIView):
                 "items": items,
             }
         )
+
+
+# 요일 라벨: 시간표(TimetableUnit.day)와 같이 월요일 = 0.
+WEEKDAY_LABELS = ["월", "화", "수", "목", "금", "토", "일"]
+
+
+def _schedule_distribution(request, key, item_of):
+    """요일·타임별 분포 봉투. key 는 TimeMusic 의 그룹 식, item_of(key) 는 (id, 이름).
+
+    선곡이 없는 키는 빠지고, 키 순서대로 준다. count 는 선곡 수, sessions 는 그
+    선곡이 있는 서로 다른 타임 수(include_mentees 조인이 행을 늘려도 둘 다 distinct).
+    """
+    qs, applied = base_queryset(request)
+    total = qs.count()
+    rows = (
+        qs.annotate(key=key)
+        .values("key")
+        .annotate(
+            count=Count("id", distinct=True), sessions=Count("time", distinct=True)
+        )
+        .order_by("key")
+    )
+
+    labels, values, items = [], [], []
+    for row in rows:
+        id_, name = item_of(row["key"])
+        labels.append(name)
+        values.append(row["count"])
+        items.append(
+            {
+                "id": id_,
+                "name": name,
+                "count": row["count"],
+                "sessions": row["sessions"],
+            }
+        )
+
+    return Response(
+        {
+            "filters": applied,
+            "total_plays": total,
+            "labels": labels,
+            "values": values,
+            "items": items,
+        }
+    )
+
+
+class WeekdayDistributionStatsView(APIView):
+    """요일별 선곡 수. 그 선곡이 있는 타임의 날짜(TimeInfo.date)의 요일로 센다.
+
+    items 의 id 는 0=월 … 6=일(시간표와 같다), 라벨은 월 화 수 목 금 토 일.
+    sessions 는 그 요일의 서로 다른 타임 수. 선곡이 없는 요일은 빼고 월요일부터 준다.
+    """
+
+    def get(self, request):
+        # ExtractIsoWeekDay: 1=월 … 7=일 (ExtractWeekDay 는 1=일요일이라 쓰지 않는다).
+        def item_of(day):
+            return day - 1, WEEKDAY_LABELS[day - 1]
+
+        return _schedule_distribution(request, ExtractIsoWeekDay("time__date"), item_of)
+
+
+class SlotDistributionStatsView(APIView):
+    """타임별 선곡 수. 그 선곡이 있는 타임의 번호(TimeInfo.time)로 센다.
+
+    items 의 id 는 타임 번호, 라벨은 "N타임"(학기마다 시작 시각이 달라도 번호로만
+    센다). sessions 는 그 번호의 서로 다른 타임 수. 선곡이 없는 타임은 빼고 번호
+    순으로 준다.
+    """
+
+    def get(self, request):
+        def item_of(time):
+            return time, f"{time}타임"
+
+        return _schedule_distribution(request, F("time__time"), item_of)
 
 
 # 다양성 정규화에 쓰는 "가능한 버킷 수": 시대는 미상 제외 5개, 장르는 6개.
