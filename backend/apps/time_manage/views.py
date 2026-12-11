@@ -633,9 +633,12 @@ class PlaysView(generics.ListAPIView):
     request), so "바흐 마태" finds the piece. The stats
     filter (build_timemusic_filter: start, end, semester_id, user_id with
     include_mentees, composer_id, music_id, player_id, conductor_id,
-    orchestra_id, era, requested) narrows the plays as in stats/,
-    so a stats card (a 시대 slice too, ?era=<its id>) links to the plays it
-    counted; ?requested=true|false keeps only or no 신청곡 (absent: both).
+    orchestra_id, era, requested, weekday, slot) narrows the plays as in
+    stats/, so a stats card (a 시대 slice too, ?era=<its id>) links to the plays
+    it counted; ?requested=true|false keeps only or no 신청곡 (absent: both).
+    ?weekday=0..6 (0=월 … 6=일) and ?slot=<타임 번호>, the item ids of
+    stats/weekdays and stats/slots, keep the plays of 타임 on that 요일 and/or
+    with that number (whatever the 학기's start time, as stats/slots counts).
     ?cd_id= keeps the plays of one 음반: its 음반 번호 equals the value, ignoring
     case and the spaces around either side (exact, so DG-447 is not DG-4471;
     blank is no filter, over 20 characters a 400).

@@ -17,6 +17,9 @@ composer_id/music_id/player_id/conductor_id/orchestra_id 를 주면 그 대상�
 items 의 id)를 주면 era_for 가 그 시대로 분류하는 작곡가의 선곡만 센다.
 requested=true|false 를 주면 신청곡만(true) 또는 신청곡이 아닌 선곡만(false) 센다
 (filters.requested 에 불리언으로 돌려준다. 비우거나 주지 않으면 필터 없음).
+weekday=0..6 (stats/weekdays items 의 id, 0=월 … 6=일)과 slot=<타임 번호>(stats/slots
+items 의 id)를 주면 그 요일·그 번호 타임의 선곡만 센다(filters 에 정수로 돌려준다).
+slot 은 stats/slots 처럼 학기마다 시작 시각이 달라도 번호로만 맞춘다.
 
 순위 엔드포인트(stats/composers|works|conductors|orchestras|soloists)는 ?limit=
 만큼 준다(1..100 으로 자름, 기본 15, 숫자가 아니면 15). 정확히 ?limit=all 이면 모든
@@ -352,6 +355,8 @@ class StatsFilterSerializer(serializers.Serializer):
     era = serializers.ChoiceField(choices=ERA_ORDER, required=False)
     # Without default=None a missing ?requested= would read as False.
     requested = serializers.BooleanField(allow_null=True, default=None)
+    weekday = serializers.IntegerField(required=False, min_value=0, max_value=6)
+    slot = serializers.IntegerField(required=False, **_ID_RANGE)
 
 
 # 대상 id 파라미터 → TimeMusic 필드. player_id 는 M2M 이라 따로 처리한다.
@@ -368,7 +373,8 @@ def build_timemusic_filter(params):
 
     지원 파라미터: start, end (YYYY-MM-DD), semester_id, user_id, include_mentees,
     composer_id, music_id, player_id, conductor_id, orchestra_id, era,
-    requested (true: 신청곡만, false: 신청곡 아닌 것만) (모두 AND).
+    requested (true: 신청곡만, false: 신청곡 아닌 것만),
+    weekday (0=월 … 6=일, 타임 날짜의 요일), slot (타임 번호) (모두 AND).
     적용된 필터 정보를 함께 돌려준다(응답 봉투의 filters 필드).
     날짜/id 형식이 틀리면 ValidationError(400)를 던진다.
     """
@@ -434,6 +440,17 @@ def build_timemusic_filter(params):
     if requested is not None:
         q &= Q(is_requested=requested)
         applied["requested"] = requested
+
+    weekday = filters.validated_data.get("weekday")
+    if weekday is not None:
+        # stats/weekdays 와 같은 ISO 요일(1=월). week_day 는 1=일요일이라 쓰지 않는다.
+        q &= Q(time__date__iso_week_day=weekday + 1)
+        applied["weekday"] = weekday
+
+    slot = filters.validated_data.get("slot")
+    if slot is not None:
+        q &= Q(time__time=slot)
+        applied["slot"] = slot
 
     return q, applied
 
